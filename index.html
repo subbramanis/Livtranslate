@@ -134,34 +134,43 @@ function say(text){
   speechSynthesis.cancel();speechSynthesis.speak(u);
 }
 
+// Android Chrome: "continuous" mode returns duplicated/partial text, and a session
+// often ends before the last words are marked final. So on Android we use
+// one-utterance sessions, restart instantly, and keep any unfinished words.
+const ANDROID=/Android/i.test(navigator.userAgent);
+let pending="",quickFails=0;
+function flushPending(){const t=pending.trim();pending="";if(t)finalText(t)}
 function startRec(){
   if(!want||speaking)return;
+  pending="";
   rec=new SR();
   rec.lang=LANGS[from.value][0];
-  rec.continuous=true;
+  rec.continuous=!ANDROID;
   rec.interimResults=true;
   rec.maxAlternatives=1;
   rec.onstart=()=>setState("Listening… keep talking",true);
   rec.onresult=e=>{
-    let interim="";
+    let interim="",fin="";
     for(let i=e.resultIndex;i<e.results.length;i++){
       const r=e.results[i],txt=r[0].transcript.trim();
       if(!txt)continue;
-      if(r.isFinal)finalText(txt);else interim+=txt+" ";
+      if(r.isFinal)fin+=txt+" ";else interim+=txt+" ";
     }
-    if(interim){src.textContent=interim;liveInterim(interim.trim())}
+    if(fin){pending="";finalText(fin.trim())}
+    if(interim){pending=interim;src.textContent=interim;liveInterim(interim.trim())}
   };
   rec.onerror=e=>{
     if(e.error==="not-allowed"||e.error==="service-not-allowed"){want=false;showErr("Microphone permission was blocked. Allow the microphone for this site in Chrome settings, then tap Start again.");stopUI()}
     else if(e.error==="network")setState("Network hiccup - reconnecting…",true);
   };
   rec.onend=()=>{
+    flushPending();
     if(!want||speaking)return;
-    const wait=Date.now()-lastStart<1000?600:100;
-    setTimeout(startRec,wait);
+    quickFails=Date.now()-lastStart<700?quickFails+1:0;
+    setTimeout(startRec,quickFails>3?800:0);
   };
   lastStart=Date.now();
-  try{rec.start()}catch(e){setTimeout(startRec,400)}
+  try{rec.start()}catch(e){setTimeout(startRec,300)}
 }
 function restartNow(){try{rec&&rec.abort()}catch(e){}}
 
